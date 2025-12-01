@@ -1,0 +1,159 @@
+services:
+
+  postgresdb:
+    image: postgis/postgis:14-3.3-alpine
+    container_name: postgresdb
+    restart: unless-stopped # Always restart unless explicitly stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.2'
+        reservations:
+          cpus: '0.2'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    env_file: .env
+    expose: #Accessible only from linked containers within the same Docker network, but does not publish them to the host
+      - "${POSTGRES_PORT:-5432}"
+    healthcheck:
+      test: ["CMD-SHELL", "su postgres", "pg_isready", "-d", "db_prod"]
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    networks:
+     - backend
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest # Use the current stable image
+    container_name: keycloak-container
+    restart: no # Always restart unless explicitly stopped
+    env_file: .env
+    command: ["start"] # Starts Keycloak in production mode (use 'start-dev' for dev/testing)
+    ports:
+      - "${KC_EXTERNAL_HTTP_PORT:-8080}:8080" # Map container port 8080 to host port 8080
+      - "${KC_EXTERNAL_HTTPS_PORT:-9000}:9000"
+    healthcheck:
+      test: [
+        "CMD-SHELL",
+        "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\\r\\nhost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; timeout --preserve-status 1 cat <&3 | grep -m 1 UP"
+      ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgresdb:
+        condition: service_healthy
+    links:
+      - postgresdb
+    networks:
+      - backend
+
+  mongodb:
+    image: mongodb/mongodb-community-server:latest
+    container_name: mongodb
+    ports:
+      - "${MONGO_EXTERNAL_PORT:-27017}:27017" # Maps host port 27017 to container port 27017
+    volumes:
+      - mongodb_data:/data/db # Persists data in a named volume
+      - mongodb_config:/data/configdb # Persists data in a named volume
+    env_file: .env
+    restart: unless-stopped # Always restart unless explicitly stopped
+    healthcheck:
+      # Command uses mongosh (newer shell) to check db status via localhost
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s       # Check every 10 seconds
+      timeout: 5s         # Timeout if the check takes longer than 5 seconds
+      retries: 5          # Number of failures before marking as 'unhealthy'
+      start_period: 30s   # Give MongoDB 30 seconds to initialize before checking health
+    networks:
+      - backend
+
+  mysqldb:
+    image: mysql:8.0
+    container_name: mysqldb
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${MYSQL_EXTERNAL_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - mysql_etc:/etc/mysql
+    networks:
+      - backend
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: zookeeper
+    restart: unless-stopped
+    env_file: .env
+    expose:
+      - "${ZOOKEEPER_CLIENT_PORT:-2181}"
+    healthcheck:
+      # 'ruok' should return 'imok' if ZooKeeper is healthy
+      test: ["CMD-SHELL", "echo ruok | nc -w 2 localhost 2181 | grep imok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - backend
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_EXTERNAL_PORT:-9092}:9092"
+      - "9093:9093"
+    env_file: .env
+    # Expose the primary client port to host (matches ADVERTISED PLAINTEXT_HOST)
+    # We mapped only 9092 above; if you prefer 9093 for host, swap ports accordingly
+    # Here we keep 9092 for simplicity.
+    healthcheck:
+      # Uses kafka-broker-api-versions (present in cp-kafka) to verify broker responds
+      test: ["CMD-SHELL", "/usr/bin/kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    networks:
+      - backend
+
+  my-java-app:
+    # Build the image using the local Dockerfile
+    build:
+      context: .
+      dockerfile: ./user/Dockerfile
+    # Name the resulting image
+    image: my-java-app:latest
+    # Map container port 8181 to host port 8181
+    ports:
+      - "8181:8181"
+    # Optional: Set environment variables for the application
+    env_file: .env
+
+volumes:
+  postgres_data:
+    driver: local
+  mongodb_data:
+    driver: local
+  mongodb_config:
+    driver: local
+  mysql_data:
+    driver: local
+  mysql_etc:
+    driver: local
+
+networks:
+  backend:
+    driver: bridge

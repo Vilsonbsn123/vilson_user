@@ -1,0 +1,56 @@
+server:
+  port: 8181
+
+spring:
+  data:
+    mongodb:
+      host: 172.21.76.188
+      port: 27017
+      database: userdb
+  jpa:
+    # postgreSQL jpa settings
+#    database-platform: org.hibernate.dialect.PostgreSQL94Dialect
+#    show-sql: true
+#    hibernate:
+#      ddl-auto: create
+    # MySQL jpa settings
+    database-platform: org.hibernate.dialect.MySQL8Dialect
+    show-sql: true
+    hibernate:
+      ddl-auto: update
+  datasource:
+    # postgreSQL datasource settings
+#    initialization-mode: always
+#    platform: postgres
+#    url: jdbc:postgresql://172.21.76.188:5432/userdb
+#    username: postgres
+#    password: postgres
+    #MySQL datasource settings
+    url: jdbc:mysql://172.21.76.188:3306/mysqldb?createDatabaseIfNotExist=true
+    username: root
+    password: admin
+#    password: postgres
+  kafka:
+    listener:
+      ack-mode: MANUAL_IMMEDIATE
+    producer:
+      bootstrap-servers: 172.21.76.188:9092
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    consumer:
+      bootstrap-servers: 172.21.76.188:9092
+      group-id: userConsumer
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring:
+          json:
+            trusted:
+              packages: '*'
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://172.21.76.188:8080/realms/master
+          jwk-set-uri: http://172.21.76.188:8080/realms/master/protocol/openid-connect/certs

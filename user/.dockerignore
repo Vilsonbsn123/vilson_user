@@ -1,0 +1,10 @@
+# Maven
+target/
+
+# Git
+.git
+.gitignore
+
+# Docker
+Dockerfile
+.dockerignore
